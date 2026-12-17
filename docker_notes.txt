@@ -1,0 +1,176 @@
+================================================================
+ IoT STACK — DOCKER & INFLUXDB NOTES
+ /Users/dushyant/Desktop/iot
+ last updated: 2026-11-19
+================================================================
+
+1. WHAT RUNS
+----------------------------------------------------------------
+Compose file : ./docker-compose.yml  (one stack, project name "iot")
+Network      : iot_default — services reach each other by service name
+               (broker, influxdb, dashboard, collector, wearable,
+                environmental-station)
+
+ service                container            build context                     host port
+ ---------------------  -------------------  --------------------------------  ---------
+ broker                 mqtt-broker          ./broker                         1883
+ wearable               wearable-client      ./clients + wearable/Dockerfile  -
+ environmental-station  env-station-client   ./clients + environmental-station/Dockerfile  -
+ collector              data-collector       ./clients + collector/Dockerfile -
+ dashboard              iot-dashboard        ./dashboard                      3000
+ influxdb               influxdb             ./influxdb                       8086
+
+ Everyday commands
+   docker compose up -d                 start everything
+   docker compose build <service>       rebuild one image
+   docker compose up -d <service>       recreate that container
+   docker compose stop|start <service>  stop/start without removing
+   docker logs -f <container>           follow logs (no log files anywhere)
+   docker ps --format '{{.Names}}\t{{.Status}}'
+
+
+2. INFLUXDB — IMAGE BUILD vs FIRST START (important!)
+----------------------------------------------------------------
+ Image: influxdb/Dockerfile
+   FROM influxdb:2.7.11-alpine
+   ARG  INFLUXDB_ORG / BUCKET / RETENTION / USERNAME / PASSWORD
+        (build-time args, only used to fill the ENV defaults below)
+   ENV  DOCKER_INFLUXDB_INIT_MODE="setup" + DOCKER_INFLUXDB_INIT_* values
+   HEALTHCHECK: `influx ping` every 30 s
+
+ Rule: NOTHING is created at `docker build`. An image is just a filesystem.
+ The official entrypoint runs `influxd setup` ONLY when both are true:
+   1) DOCKER_INFLUXDB_INIT_MODE=setup  (your image sets it in ENV)
+   2) /var/lib/influxdb2 is empty — no influxd.bolt yet
+
+ => org, bucket, admin user and token exist from the FIRST CONTAINER
+    START only. After that, every DOCKER_INFLUXDB_INIT_* variable is
+    IGNORED forever.
+
+ Consequences
+   * Changing INIT_ORG / INIT_BUCKET in compose does nothing on an
+     existing data dir (influxd.bolt has been there since Aug 18).
+   * The commented-out `# - DOCKER_INFLUXDB_INIT_MODE=setup` line in
+     compose does NOT disable setup — the Dockerfile ENV already sets it.
+   * Rebuilding with --build-arg INFLUXDB_ORG=... changes only a default
+     that will never be read again on this data dir.
+
+
+3. INFLUXDB — WHERE DATA LIVES
+----------------------------------------------------------------
+ Container path /var/lib/influxdb2   ==   host ./influxdb_data
+ (bind mount defined in docker-compose.yml; ~27 MB right now)
+
+   influxd.bolt
+       metadata: orgs, buckets, users, AUTH TOKENS (the admin token the
+       collector and dashboard authenticate with), dashboards, tasks
+
+   influxd.sqlite
+       secondary metadata store added in InfluxDB 2.7 (newer resource types)
+
+   engine/data/<bucket-id>/<retention-policy>/<shard-id>/
+       THE SENSOR DATA: *.tsm (compressed blocks), *.tsi/*.tsl/*.idx
+       (series index), MANIFEST, _series/
+
+   engine/wal/<bucket-id>/...
+       write-ahead log of writes not yet compacted into TSM
+
+   engine/replicationq
+       replication queue — empty unless remote replication is configured
+
+ Observed on this machine
+   bucket dir : d3fbde829d1ffd22      (internal ID of the sensor_data bucket)
+   retention  : autogen (30d configured)
+   shards     : 4, 5, 6, 7, 9         (5 .tsm files in total)
+
+ MEASUREMENTS ARE NOT FOLDERS. `wearable`, `env_station` and `alert` all
+ live inside the same bucket's TSM files and are identified by name inside
+ the data blocks. The directory tree is only:
+     bucket ID -> retention policy -> time-based shard
+
+ Not in the data dir
+   config : image ENV + compose `environment` (this stack has no config file)
+   logs   : stdout only -> `docker logs influxdb`
+   UI     : embedded in the influxd binary
+   Data older than the bucket retention (30d) is dropped automatically and
+   old shards are compacted away.
+
+
+4. INFLUXDB — ADDING AN ORG LATER
+----------------------------------------------------------------
+ INIT_* cannot do it after first start. Run against the live instance:
+
+   docker exec influxdb influx org create \
+     --name <org> --description "<text>" \
+     --token "$DOCKER_INFLUXDB_INIT_ADMIN_TOKEN"
+
+   or UI  http://localhost:8086 -> org switcher -> Create Organization
+   or API POST /api/v2/orgs   with   Authorization: Token <admin token>
+
+ A new org is EMPTY. To use it with this stack you also need:
+   influx bucket create -n sensor_data -o <org> -r 30d
+   influx auth create --org <org> --write-bucket <id> --read-bucket <id>
+ then update INFLUXDB_ORG / INFLUXDB_BUCKET / INFLUXDB_TOKEN for the
+ `collector` and `dashboard` services and `docker compose up -d`.
+
+ Deleting an org deletes its buckets and all data in them — destructive.
+ The existing iot_org is untouched by any of the above.
+
+
+5. GOTCHAS LEARNED IN THIS PROJECT
+----------------------------------------------------------------
+ * Build context decides which .dockerignore applies:
+     - the root .dockerignore only covers builds whose context is ".";
+       every service builds from a subfolder (./clients, ./dashboard, ...)
+     - clients/ has NO .dockerignore -> running `npm install` inside
+       clients/<service>/ on the Mac would leak macOS node_modules
+       into that image
+     - dashboard/.dockerignore exists (web/node_modules, web/dist,
+       public, test) so its builds are reproducible
+ * Node module resolution is parent-only:
+       /app/shared/mqtt_client.js imports "mqtt" -> Node searches
+       /app/shared/node_modules, /app/node_modules, /node_modules.
+       It NEVER looks in a sibling like /app/environmental-station/node_modules.
+       That is why the Dockerfiles copy package.json first, run npm install
+       at /app, and only then copy the sources.
+ * `influx ping` healthcheck proves only that the process answers — not that
+   the token or bucket names are right.
+ * Credentials (INFLUXDB_TOKEN, MQTT username/password, optional
+   EMERGENCY_TOKEN for the dashboard) sit in plain `environment:` entries in
+   docker-compose.yml. Treat the compose file as a secret.
+ * influxdb/docker-compose.yml is a standalone leftover: it uses a NAMED
+   volume `influxdb-data` (not ./influxdb_data), sets no admin token, and
+   would collide on port 8086 while the root stack is running. Nothing in
+   the project references it.
+ * Root .dockerignore lists `influxdb-data/` (hyphen) but the real folder is
+   `influxdb_data` (underscore) — the rule never matches. Currently harmless
+   because no build context is the repo root.
+ * .gitignore line 7 is a mangled pattern (`*.mdinfluxdb_data/`), but line 8
+   (`influxdb_data`) ignores the data folder correctly.
+
+
+6. BACKUP / RESET
+----------------------------------------------------------------
+ Backup (safe — stop first so files are consistent):
+   docker compose stop influxdb
+   cp -R influxdb_data "influxdb_data.bak-$(date +%Y%m%d)"
+   docker compose start influxdb
+
+ Reset  (DESTRUCTIVE — deletes every stored point; requires confirmation):
+   docker compose down
+   rm -rf influxdb_data          <- no undo; prefer moving it to the Trash
+   docker compose up -d
+   On that first start the INIT_* values recreate org `iot_org`, bucket
+   `sensor_data` (30d), the admin user and the admin token. All history and
+   every alert written by the collector are gone.
+
+
+7. QUICK INSPECTION
+----------------------------------------------------------------
+   docker exec influxdb sh -c 'influx org list    --token "$DOCKER_INFLUXDB_INIT_ADMIN_TOKEN"'
+   docker exec influxdb sh -c 'influx bucket list --token "$DOCKER_INFLUXDB_INIT_ADMIN_TOKEN" --org iot_org'
+   docker exec influxdb sh -c 'influx auth list   --token "$DOCKER_INFLUXDB_INIT_ADMIN_TOKEN"'
+   du -sh influxdb_data
+   find influxdb_data/engine -maxdepth 3 -type d
+
+================================================================

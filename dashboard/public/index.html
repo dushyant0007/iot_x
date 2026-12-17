@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>IoT Operations Dashboard</title>
+    <style>
+      :root {
+        --bg: #0a0e17; --surface: #131a2a; --surface2: #1c2438; --border: #2a3450;
+        --text: #e0e6f0; --text-dim: #8a96b0; --accent: #00c9ff;
+        --green: #22c55e; --red: #ef4444; --yellow: #f59e0b; --purple: #a78bfa;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body {
+        background: var(--bg); color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        font-size: 15px; overflow: hidden; height: 100vh;
+      }
+      #root { height: 100vh; }
+      ::-webkit-scrollbar { width: 6px; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+      ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+      .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9); }
+      .leaflet-container { background: #0a0e17; }
+      .leaflet-control-zoom a {
+        background: #131a2a !important; color: #e0e6f0 !important;
+        border-color: #2a3450 !important;
+      }
+      .leaflet-control-zoom a:hover {
+        background: #1c2438 !important;
+      }
+      .leaflet-tooltip.device-tooltip {
+        background: rgba(19,26,42,0.95); border: 1px solid #2a3450; color: #e0e6f0;
+        font-size: 11px; border-radius: 6px; padding: 6px 10px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      }
+      .leaflet-tooltip-top.device-tooltip::before { border-top-color: #2a3450; }
+      @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+      @keyframes slideIn { from { transform: translateX(-10px); opacity: 0; } to { transform: translateX(0); opacity: 1; }}
+    </style>
+    <script type="module" crossorigin src="/assets/index-CQ_7KI5N.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DgEo4R5-.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

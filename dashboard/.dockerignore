@@ -1,0 +1,7 @@
+# Build context is ./dashboard — keep it lean and reproducible.
+# Host node_modules (mac binaries) must never leak into the image;
+# the build stage installs its own inside the container.
+**/node_modules
+web/dist
+public
+test

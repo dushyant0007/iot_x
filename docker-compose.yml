@@ -1,0 +1,93 @@
+services:
+
+  # ==================== MQTT Broker ====================
+  broker:
+    build:
+      context: ./broker
+    container_name: mqtt-broker
+    ports:
+      - "1883:1883"
+    restart: unless-stopped
+
+  # ==================== Wearable Device Client ====================
+  wearable:
+    build:
+      context: ./clients
+      dockerfile: wearable/Dockerfile
+    container_name: wearable-client
+    environment:
+      - MQTT_BROKER_URL=mqtt://broker:1883
+    depends_on:
+      - broker
+    restart: unless-stopped
+
+  # ==================== Environmental Station Client ====================
+  environmental-station:
+    build:
+      context: ./clients
+      dockerfile: environmental-station/Dockerfile
+    container_name: env-station-client
+    environment:
+      - MQTT_BROKER_URL=mqtt://broker:1883
+    depends_on:
+      - broker
+    restart: unless-stopped
+
+  # ==================== Data Collector ====================
+  collector:
+    build:
+      context: ./clients
+      dockerfile: collector/Dockerfile
+    container_name: data-collector
+    environment:
+      - MQTT_BROKER_URL=mqtt://broker:1883
+      - INFLUXDB_URL=http://influxdb:8086
+      - INFLUXDB_TOKEN=iot-super-secret-admin-token
+      - INFLUXDB_ORG=iot_org
+      - INFLUXDB_BUCKET=sensor_data
+    depends_on:
+      - broker
+      - influxdb
+    restart: unless-stopped
+
+  # ==================== Dashboard ====================
+  dashboard:
+    build:
+      context: ./dashboard
+    container_name: iot-dashboard
+    ports:
+      - "3000:3000"
+    environment:
+      - MQTT_BROKER_URL=mqtt://broker:1883
+      - INFLUXDB_URL=http://influxdb:8086
+      - INFLUXDB_TOKEN=iot-super-secret-admin-token
+      - INFLUXDB_ORG=iot_org
+      - INFLUXDB_BUCKET=sensor_data
+    depends_on:
+      - broker
+      - influxdb
+    restart: unless-stopped
+
+  # ==================== InfluxDB ====================
+  influxdb:
+    build:
+      context: ./influxdb
+    container_name: influxdb
+    ports:
+      - "8086:8086"
+    volumes:
+      - ./influxdb_data:/var/lib/influxdb2
+    environment:
+      # - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_ORG=iot_org
+      - DOCKER_INFLUXDB_INIT_BUCKET=sensor_data
+      - DOCKER_INFLUXDB_INIT_RETENTION=30d
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=admin123456
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=iot-super-secret-admin-token
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3

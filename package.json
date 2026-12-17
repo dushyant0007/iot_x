@@ -1,0 +1,16 @@
+{
+  "type": "module",
+  "scripts": {
+    "start:broker": "node broker/mqtt_broker.js",
+    "start:wearable": "node clients/wearable/index.js",
+    "start:environmental": "node clients/environmental-station/index.js",
+    "start:collector": "node clients/collector/index.js"
+  },
+  "dependencies": {
+    "@influxdata/influxdb-client": "^1.35.0",
+    "aedes": "^1.1.1",
+    "aedes-server-factory": "^0.2.1",
+    "dotenv": "17.4.2",
+    "mqtt": "^5.15.2"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "type": "module",
+  "scripts": {
+    "start": "node mqtt_broker.js"
+  },
+  "dependencies": {
+    "aedes": "^1.1.1",
+    "aedes-server-factory": "^0.2.1"
+  }
+}
